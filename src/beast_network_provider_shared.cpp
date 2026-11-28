@@ -10,6 +10,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <vector>
 
 #include <boost/asio/post.hpp>
@@ -19,6 +20,9 @@
 #include <boost/beast/ssl.hpp>
 
 #include "notifier_base.h"
+#include "uuid.h"
+
+using namespace amqhi;
 
 namespace {
 
@@ -138,6 +142,16 @@ bool parse_url(const std::string& url, UrlParts& parts)
 std::string connection_key(const UrlParts& parts)
 {
     return (parts.https ? "https://" : "http://") + parts.host + ":" + parts.port;
+}
+
+std::string host_header(const UrlParts& parts)
+{
+    const bool default_port = (parts.https && parts.port == "443") || (!parts.https && parts.port == "80");
+    if (default_port)
+    {
+        return parts.host;
+    }
+    return parts.host + ":" + parts.port;
 }
 
 }
@@ -305,7 +319,7 @@ public:
     HttpSession(boost::asio::io_context& io_context, boost::asio::ssl::context& ssl_context, BeastConnectionPool& pool,
       std::function<void(std::function<void()>)> post_to_caller, UrlParts parts, boost::beast::http::verb method,
       std::map<std::string, std::string> headers,
-      std::function<void(const amqhi::HttpResponse&)> on_response,
+      std::function<void(const HttpResponse&)> on_response,
       std::function<void(std::int16_t, const std::string&)> on_failure) :
       m_io_context(io_context), m_ssl_context(ssl_context), m_pool(pool), m_resolver(io_context), m_timer(io_context),
       m_parts(std::move(parts)), m_key(connection_key(m_parts)), m_post_to_caller(std::move(post_to_caller)),
@@ -317,7 +331,7 @@ public:
     HttpSession(boost::asio::io_context& io_context, boost::asio::ssl::context& ssl_context, BeastConnectionPool& pool,
         std::function<void(std::function<void()>)> post_to_caller, UrlParts parts, boost::beast::http::verb method,
         std::map<std::string, std::string> headers, std::string body,
-        std::function<void(const amqhi::HttpResponse&)> on_response,
+        std::function<void(const HttpResponse&)> on_response,
         std::function<void(std::int16_t, const std::string&)> on_failure) :
         m_io_context(io_context), m_ssl_context(ssl_context), m_pool(pool), m_resolver(io_context), m_timer(io_context),
         m_parts(std::move(parts)), m_key(connection_key(m_parts)), m_post_to_caller(std::move(post_to_caller)),
@@ -490,7 +504,7 @@ private:
 
     void finish_response()
     {
-        amqhi::HttpResponse response;
+        HttpResponse response;
         m_response_ready = true;
         response.status_code = m_response.result_int();
         response.body = m_response.body();
@@ -562,7 +576,7 @@ private:
         }
         if (!header_present(headers, "Host"))
         {
-            m_request.set(boost::beast::http::field::host, m_parts.host);
+            m_request.set(boost::beast::http::field::host, host_header(m_parts));
         }
         m_request_closes = contains_close(m_request[boost::beast::http::field::connection]);
     }
@@ -601,7 +615,7 @@ private:
     UrlParts m_parts;
     std::string m_key;
     std::function<void(std::function<void()>)> m_post_to_caller;
-    std::function<void(const amqhi::HttpResponse&)> m_on_response;
+    std::function<void(const HttpResponse&)> m_on_response;
     std::function<void(std::int16_t, const std::string&)> m_on_failure;
     bool m_done = false;
     bool m_connected = false;
@@ -617,11 +631,14 @@ class PutFileSession
 public:
     PutFileSession(boost::asio::io_context& io_context, boost::asio::ssl::context& ssl_context, BeastConnectionPool& pool,
         std::function<void(std::function<void()>)> post_to_caller, UrlParts parts, std::map<std::string, std::string> headers,
-        const std::string& file_path, std::function<void(const amqhi::HttpResponse&)> on_response,
-        std::function<void(std::int16_t, const std::string&)> on_failure) :
+        const std::string& file_path, std::function<void(const HttpResponse&)> on_response,
+        std::function<void(std::int16_t, const std::string&)> on_failure,
+        std::function<void(std::uint64_t written, std::uint64_t total)> on_progress,
+        std::function<void(std::uint64_t part_size)> on_part_response) :
         m_io_context(io_context), m_ssl_context(ssl_context), m_pool(pool), m_resolver(io_context), m_timer(io_context),
         m_parts(std::move(parts)), m_key(connection_key(m_parts)), m_post_to_caller(std::move(post_to_caller)),
-        m_on_response(std::move(on_response)), m_on_failure(std::move(on_failure))
+        m_on_response(std::move(on_response)), m_on_failure(std::move(on_failure)),
+        m_on_progress(std::move(on_progress)), m_on_part_response(std::move(on_part_response))
     {
         m_request.method(boost::beast::http::verb::put);
         m_request.target(m_parts.target);
@@ -632,7 +649,7 @@ public:
         }
         if (!header_present(headers, "Host"))
         {
-            m_request.set(boost::beast::http::field::host, m_parts.host);
+            m_request.set(boost::beast::http::field::host, host_header(m_parts));
         }
         m_request_closes = contains_close(m_request[boost::beast::http::field::connection]);
 
@@ -787,6 +804,7 @@ private:
                 return;
             }
             m_bytes_written += bytes;
+            report_progress();
             if (m_serializer->is_done())
             {
                 read_response();
@@ -832,7 +850,11 @@ private:
 
     void finish_response()
     {
-        amqhi::HttpResponse response;
+        if (m_on_part_response)
+        {
+            m_on_part_response(m_request.body().size());
+        }
+        HttpResponse response;
         m_response_ready = true;
         response.status_code = m_response.result_int();
         response.body = m_response.body();
@@ -861,6 +883,7 @@ private:
         m_retried = true;
         m_reused = false;
         m_bytes_written = 0;
+        m_last_progress = {};
         m_timer.cancel();
         m_buffer.clear();
         m_response = {};
@@ -893,6 +916,28 @@ private:
             }
         }
         return true;
+    }
+
+    void report_progress()
+    {
+        if (!m_on_progress)
+        {
+            return;
+        }
+        boost::system::error_code ec;
+        const auto written = m_request.body().file().pos(ec);
+        const auto total = m_request.body().size();
+        if (ec || total <= 0 || written <= 0)
+        {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (written != total && now - m_last_progress < std::chrono::milliseconds(100))
+        {
+            return;
+        }
+        m_last_progress = now;
+        m_on_progress(written, total);
     }
 
     void finish(std::function<void()> notify)
@@ -931,8 +976,11 @@ private:
     std::string m_key;
     std::string m_open_error;
     std::function<void(std::function<void()>)> m_post_to_caller;
-    std::function<void(const amqhi::HttpResponse&)> m_on_response;
+    std::function<void(const HttpResponse&)> m_on_response;
     std::function<void(std::int16_t, const std::string&)> m_on_failure;
+    std::function<void(std::uint64_t, std::uint64_t)> m_on_progress;
+    std::function<void(std::uint64_t)> m_on_part_response;
+    std::chrono::steady_clock::time_point m_last_progress{};
     std::size_t m_bytes_written = 0;
     bool m_done = false;
     bool m_connected = false;
@@ -948,11 +996,14 @@ class DownloadFileSession
 public:
     DownloadFileSession(boost::asio::io_context& io_context, boost::asio::ssl::context& ssl_context, BeastConnectionPool& pool,
         std::function<void(std::function<void()>)> post_to_caller, UrlParts parts, std::map<std::string, std::string> headers,
-        std::string file_path, std::function<void(const amqhi::HttpResponse&)> on_response,
-        std::function<void(std::int16_t, const std::string&)> on_failure) :
+        std::string file_path, std::function<void(const HttpResponse&)> on_response,
+        std::function<void(std::int16_t, const std::string&)> on_failure,
+        std::function<void()> on_started,
+        std::function<void(std::uint64_t downloaded, std::uint64_t total)> on_progress) :
         m_io_context(io_context), m_ssl_context(ssl_context), m_pool(pool), m_resolver(io_context), m_timer(io_context),
         m_parts(std::move(parts)), m_key(connection_key(m_parts)), m_file_path(std::move(file_path)),
-        m_post_to_caller(std::move(post_to_caller)), m_on_response(std::move(on_response)), m_on_failure(std::move(on_failure))
+        m_post_to_caller(std::move(post_to_caller)), m_on_response(std::move(on_response)), m_on_failure(std::move(on_failure)),
+        m_on_started(std::move(on_started)), m_on_progress(std::move(on_progress))
     {
         m_request.method(boost::beast::http::verb::get);
         m_request.target(m_parts.target);
@@ -963,7 +1014,7 @@ public:
         }
         if (!header_present(headers, "Host"))
         {
-            m_request.set(boost::beast::http::field::host, m_parts.host);
+            m_request.set(boost::beast::http::field::host, host_header(m_parts));
         }
         m_request_closes = contains_close(m_request[boost::beast::http::field::connection]);
     }
@@ -1156,6 +1207,7 @@ private:
                 finish_failure(event_code::NETWORK_CONNECTION_FAILURE, "failed to read response: " + ec.message());
                 return;
             }
+            note_download();
             if (m_parser->is_done())
             {
                 finish_response();
@@ -1179,7 +1231,7 @@ private:
         m_response_ready = true;
         m_version = message.version();
         m_connection_header = std::string(message[boost::beast::http::field::connection]);
-        amqhi::HttpResponse response;
+        HttpResponse response;
         response.status_code = message.result_int();
         for (const auto& field : message.base())
         {
@@ -1225,6 +1277,8 @@ private:
     {
         m_retried = true;
         m_reused = false;
+        m_started = false;
+        m_last_progress = {};
         m_timer.cancel();
         m_buffer.clear();
         discard_partial_file();
@@ -1255,6 +1309,49 @@ private:
             }
         }
         return true;
+    }
+
+    void note_download()
+    {
+        if ((!m_on_started && !m_on_progress) || !m_parser->is_header_done())
+        {
+            return;
+        }
+        const auto status = m_parser->get().result_int();
+        if (status < 200 || status >= 300)
+        {
+            return;
+        }
+        if (!m_started)
+        {
+            m_started = true;
+            if (m_on_started)
+            {
+                m_on_started();
+            }
+        }
+        if (!m_on_progress)
+        {
+            return;
+        }
+        const auto length = m_parser->content_length();
+        if (!length || *length == 0)
+        {
+            return;
+        }
+        boost::system::error_code ec;
+        const auto downloaded = m_parser->get().body().file().pos(ec);
+        if (ec || downloaded == 0)
+        {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (downloaded < *length && now - m_last_progress < std::chrono::milliseconds(100))
+        {
+            return;
+        }
+        m_last_progress = now;
+        m_on_progress(downloaded, *length);
     }
 
     void finish(std::function<void()> notify)
@@ -1293,10 +1390,14 @@ private:
     std::string m_file_path;
     std::string m_connection_header;
     std::function<void(std::function<void()>)> m_post_to_caller;
-    std::function<void(const amqhi::HttpResponse&)> m_on_response;
+    std::function<void(const HttpResponse&)> m_on_response;
     std::function<void(std::int16_t, const std::string&)> m_on_failure;
+    std::function<void()> m_on_started;
+    std::function<void(std::uint64_t, std::uint64_t)> m_on_progress;
+    std::chrono::steady_clock::time_point m_last_progress{};
     unsigned m_version = 11;
     bool m_file_opened = false;
+    bool m_started = false;
     bool m_done = false;
     bool m_connected = false;
     bool m_holding = false;
@@ -1309,57 +1410,76 @@ private:
 }
 
 void BeastNetworkProviderShared::get_shared(const std::string& url, const std::map<std::string, std::string>& headers,
-    const std::function<void(const amqhi::HttpResponse&)>& on_response,
+    const std::function<void(const HttpResponse&)>& on_response,
     const std::function<void(std::int16_t, const std::string&)>& on_failure)
 {
     send_request(boost::beast::http::verb::get, url, headers, on_response, on_failure);
 }
 
 void BeastNetworkProviderShared::post_shared(const std::string& url, const std::map<std::string, std::string>& headers,
-    const std::function<void(const amqhi::HttpResponse&)>& on_response,
+    const std::function<void(const HttpResponse&)>& on_response,
     const std::function<void(std::int16_t, const std::string&)>& on_failure)
 {
     send_request(boost::beast::http::verb::post, url, headers, on_response, on_failure);
 }
 
 void BeastNetworkProviderShared::post_shared(const std::string& url, const std::map<std::string, std::string>& headers,
-    const nlohmann::json& body, const std::function<void(const amqhi::HttpResponse&)>& on_response,
+    const nlohmann::json& body, const std::function<void(const HttpResponse&)>& on_response,
     const std::function<void(std::int16_t, const std::string&)>& on_failure)
 {
-    send_request(boost::beast::http::verb::post, url, headers, body, on_response, on_failure);
+    send_request(boost::beast::http::verb::post, url, headers, body.dump(), on_response, on_failure);
 }
 
 void BeastNetworkProviderShared::put_shared(const std::string& url, const std::map<std::string, std::string>& headers,
-    const nlohmann::json& body, const std::function<void(const amqhi::HttpResponse&)>& on_response,
+    const nlohmann::json& body, const std::function<void(const HttpResponse&)>& on_response,
     const std::function<void(std::int16_t, const std::string&)>& on_failure)
 {
-    send_request(boost::beast::http::verb::put, url, headers, body, on_response, on_failure);
+    send_request(boost::beast::http::verb::put, url, headers, body.dump(), on_response, on_failure);
 }
 
 void BeastNetworkProviderShared::patch_shared(const std::string& url, const std::map<std::string, std::string>& headers,
-    const nlohmann::json& body, const std::function<void(const amqhi::HttpResponse&)>& on_response,
+    const nlohmann::json& body, const std::function<void(const HttpResponse&)>& on_response,
     const std::function<void(std::int16_t, const std::string&)>& on_failure)
 {
-    send_request(boost::beast::http::verb::patch, url, headers, body, on_response, on_failure);
+    send_request(boost::beast::http::verb::patch, url, headers, body.dump(), on_response, on_failure);
 }
 
 void BeastNetworkProviderShared::destroy_shared(const std::string& url, const std::map<std::string, std::string>& headers,
-    const std::function<void(const amqhi::HttpResponse&)>& on_response,
+    const std::function<void(const HttpResponse&)>& on_response,
     const std::function<void(std::int16_t, const std::string&)>& on_failure)
 {
-    send_request(boost::beast::http::verb::delete_, url, headers, "", on_response, on_failure);
+    send_request(boost::beast::http::verb::delete_, url, headers, on_response, on_failure);
 }
 
 void BeastNetworkProviderShared::put_file_shared(const std::string& url, const std::map<std::string, std::string>& headers,
-    const std::string& file_path, const nlohmann::json& task_info, const std::function<void(const amqhi::HttpResponse&)>& on_response,
+    const std::string& file_path, const nlohmann::json& task_info, const std::function<void(const HttpResponse&)>& on_response,
     const std::function<void(std::int16_t, const std::string&)>& on_failure)
 {
-    // TODO: Notify registered file progress listeners on the caller thread, matching Android NetworkProviderBase.putFile.
-    // FILE and MULTIPART_FILE call onUploadStarted(id, parent_id) before the upload.
-    // FILE reports onUploadProgress(id, parent_id, name, bytes_written, this file's size) as bytes are written.
-    // MULTIPART_FILE reports bytes_written plus bytes already completed for that id, against task_info["file_size"].
-    // On a multipart response, add this part's size to that id and drop the total once it reaches file_size.
-    boost::asio::post(m_io_context, [this, url, headers, file_path, on_response, on_failure]()
+    const auto type = task_info.value("type", std::int8_t{-1});
+    const bool tracked = (type == transfer_type::FILE || type == transfer_type::MULTIPART_FILE)
+        && task_info.contains("id") && task_info["id"].is_string()
+        && task_info.contains("parent_id") && task_info["parent_id"].is_string();
+    UUID id{};
+    UUID parent_id{};
+    std::uint64_t file_size = 0;
+    if (tracked)
+    {
+        id = UUID::from_string(task_info["id"].get<std::string>());
+        parent_id = UUID::from_string(task_info["parent_id"].get<std::string>());
+        if (type == transfer_type::MULTIPART_FILE && task_info.contains("file_size") && task_info["file_size"].is_string())
+        {
+            try
+            {
+                file_size = std::stoull(task_info["file_size"].get<std::string>());
+            }
+            catch (const std::exception&)
+            {
+                file_size = 0;
+            }
+        }
+    }
+
+    boost::asio::post(m_io_context, [this, url, headers, file_path, on_response, on_failure, tracked, type, id, parent_id, file_size]()
     {
         UrlParts parts;
         if (!parse_url(url, parts))
@@ -1369,26 +1489,97 @@ void BeastNetworkProviderShared::put_file_shared(const std::string& url, const s
                 on_failure(event_code::NETWORK_CONNECTION_FAILURE, "failed to parse url: " + url);
             });
             return;
+        }
+
+        if (tracked && m_on_upload_started)
+        {
+            post_to_caller([this, id, parent_id]()
+            {
+                if (m_on_upload_started)
+                {
+                    m_on_upload_started(id, parent_id);
+                }
+            });
+        }
+
+        std::function<void(std::uint64_t, std::uint64_t)> on_progress;
+        std::function<void(std::uint64_t)> on_part_response;
+        if (tracked && type == transfer_type::MULTIPART_FILE && file_size > 0)
+        {
+            if (!m_completed_multipart_bytes.contains(id))
+            {
+                m_completed_multipart_bytes.emplace(id, 0);
+            }
+            on_progress = [this, id, parent_id, file_size](std::uint64_t written, std::uint64_t)
+            {
+                if (!m_on_upload_progress)
+                {
+                    return;
+                }
+                const auto done = m_completed_multipart_bytes.contains(id) ? m_completed_multipart_bytes.at(id) : std::uint64_t{0};
+                const double fraction = static_cast<double>(written + done) / static_cast<double>(file_size);
+                post_to_caller([this, id, parent_id, fraction]()
+                {
+                    if (m_on_upload_progress)
+                    {
+                        m_on_upload_progress(id, parent_id, fraction);
+                    }
+                });
+            };
+            on_part_response = [this, id, file_size](std::uint64_t part_size)
+            {
+                auto& done = m_completed_multipart_bytes[id];
+                done += part_size;
+                if (done >= file_size)
+                {
+                    m_completed_multipart_bytes.erase(id);
+                }
+            };
+        }
+        else if (tracked)
+        {
+            on_progress = [this, id, parent_id](std::uint64_t written, std::uint64_t total)
+            {
+                if (!m_on_upload_progress || total <= 0)
+                {
+                    return;
+                }
+                const double fraction = static_cast<double>(written) / static_cast<double>(total);
+                post_to_caller([this, id, parent_id, fraction]()
+                {
+                    if (m_on_upload_progress)
+                    {
+                        m_on_upload_progress(id, parent_id, fraction);
+                    }
+                });
+            };
         }
 
         auto* session = new PutFileSession(m_io_context, m_ssl_context, *m_connection_pool, [this](std::function<void()> callback)
         {
             post_to_caller(std::move(callback));
-        }, std::move(parts), headers, file_path, on_response, on_failure);
+        }, std::move(parts), headers, file_path, on_response, on_failure, std::move(on_progress), std::move(on_part_response));
         session->start();
     });
 }
 
 void BeastNetworkProviderShared::download_file_shared(const std::string& url, const std::map<std::string, std::string>& headers,
-    const std::string& file_path, const nlohmann::json&, const std::function<void(const amqhi::HttpResponse&)>& on_response,
+    const std::string& file_path, const nlohmann::json& task_info, const std::function<void(const HttpResponse&)>& on_response,
     const std::function<void(std::int16_t, const std::string&)>& on_failure)
 {
-    // TODO: Notify registered file progress listeners on the caller thread, matching Android NetworkProviderBase.downloadFile.
-    // FILE calls onDownloadStarted(id, parent_id) before the body is written.
-    // FILE reports onDownloadProgress(id, parent_id, downloaded_bytes, content_length) while bytes are written.
-    // Report only when content_length is known, at most every 100ms, and again when the download finishes.
-    // Other types, including THUMBNAIL, write the file without progress notifications.
-    boost::asio::post(m_io_context, [this, url, headers, file_path, on_response, on_failure]()
+    const auto type = task_info.value("type", std::int8_t{-1});
+    const bool tracked = type == transfer_type::FILE
+        && task_info.contains("id") && task_info["id"].is_string()
+        && task_info.contains("parent_id") && task_info["parent_id"].is_string();
+    amqhi::UUID id{};
+    amqhi::UUID parent_id{};
+    if (tracked)
+    {
+        id = amqhi::UUID::from_string(task_info["id"].get<std::string>());
+        parent_id = amqhi::UUID::from_string(task_info["parent_id"].get<std::string>());
+    }
+
+    boost::asio::post(m_io_context, [this, url, headers, file_path, on_response, on_failure, tracked, id, parent_id]()
     {
         UrlParts parts;
         if (!parse_url(url, parts))
@@ -1400,17 +1591,52 @@ void BeastNetworkProviderShared::download_file_shared(const std::string& url, co
             return;
         }
 
+        std::function<void()> on_started;
+        std::function<void(std::uint64_t, std::uint64_t)> on_progress;
+        if (tracked)
+        {
+            on_started = [this, id, parent_id]()
+            {
+                if (!m_on_download_started)
+                {
+                    return;
+                }
+                post_to_caller([this, id, parent_id]()
+                {
+                    if (m_on_download_started)
+                    {
+                        m_on_download_started(id, parent_id);
+                    }
+                });
+            };
+            on_progress = [this, id, parent_id](std::uint64_t downloaded, std::uint64_t total)
+            {
+                if (!m_on_download_progress || total == 0)
+                {
+                    return;
+                }
+                const double fraction = static_cast<double>(downloaded) / static_cast<double>(total);
+                post_to_caller([this, id, parent_id, fraction]()
+                {
+                    if (m_on_download_progress)
+                    {
+                        m_on_download_progress(id, parent_id, fraction);
+                    }
+                });
+            };
+        }
+
         auto* session = new DownloadFileSession(m_io_context, m_ssl_context, *m_connection_pool, [this](std::function<void()> callback)
         {
             post_to_caller(std::move(callback));
-        }, std::move(parts), headers, file_path, on_response, on_failure);
+        }, std::move(parts), headers, file_path, on_response, on_failure, std::move(on_started), std::move(on_progress));
         session->start();
     });
 }
 
 void BeastNetworkProviderShared::send_request(boost::beast::http::verb method, const std::string& url,
     const std::map<std::string, std::string>& headers,
-    const std::function<void(const amqhi::HttpResponse& response)>& on_response,
+    const std::function<void(const HttpResponse& response)>& on_response,
     const std::function<void(std::int16_t error_code, const std::string& data)>& on_failure)
 {
     boost::asio::post(m_io_context, [this, method, url, headers, on_response, on_failure]()
@@ -1435,7 +1661,7 @@ void BeastNetworkProviderShared::send_request(boost::beast::http::verb method, c
 
 void BeastNetworkProviderShared::send_request(boost::beast::http::verb method, const std::string& url,
                                               const std::map<std::string, std::string>& headers, const std::string& body,
-                                              const std::function<void(const amqhi::HttpResponse& response)>& on_response,
+                                              const std::function<void(const HttpResponse& response)>& on_response,
                                               const std::function<void(std::int16_t error_code, const std::string& data)>& on_failure)
 {
     boost::asio::post(m_io_context, [this, method, url, headers, body, on_response, on_failure]()
