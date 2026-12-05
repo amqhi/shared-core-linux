@@ -5,6 +5,18 @@ shared_linux_include_dirs = include_directories(
   'src',
 )
 
+shared_qt_include_dirs = include_directories(
+  'src/qt',
+)
+
+shared_qml_include_dirs = include_directories(
+  'src/qml',
+)
+
+shared_gtk_include_dirs = include_directories(
+  'src/gtk',
+)
+
 shared_linux_sources = files(
   'src/linux_platform_utils_shared.cpp',
   'src/linux_platform_utils_shared.h',
@@ -13,12 +25,29 @@ shared_linux_sources = files(
 )
 
 shared_qt_sources = files(
-  'src/qt_network_provider_shared.cpp',
-  'src/qt_network_provider_shared.h',
+  'src/qt/qt_file_metadata.h',
+  'src/qt/qt_folder_metadata.h',
+  'src/qt/qt_item.h',
+  'src/qt/qt_item_attributes.h',
+  'src/qt/qt_json.h',
+  'src/qt/qt_network_provider_shared.cpp',
+  'src/qt/qt_network_provider_shared.h',
+  'src/qt/qt_uuid.h',
+  'src/qt/qt_file_utils.cpp',
+  'src/qt/qt_file_utils.h',
+)
+
+shared_qml_sources = files(
+  'src/qml/QmlIconType.h',
+  'src/qml/QmlItemStatus.h',
+  'src/qml/QmlItemType.h',
+  'src/qml/QmlInactiveUserListModel.cpp',
+  'src/qml/QmlInactiveUserListModel.h',
+  'src/qml/QmlAppType.h',
 )
 
 shared_gtk_sources = files(
-  'src/beast_network_provider.cpp',
-  'src/beast_network_provider.h',
+  'src/gtk/beast_network_provider_shared.cpp',
+  'src/gtk/beast_network_provider_shared.h',
 )
 
