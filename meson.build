@@ -26,6 +26,8 @@ shared_linux_sources = files(
 
 shared_qt_sources = files(
   'src/qt/qt_file_metadata.h',
+  'src/qt/qt_file_utils.cpp',
+  'src/qt/qt_file_utils.h',
   'src/qt/qt_folder_metadata.h',
   'src/qt/qt_item.h',
   'src/qt/qt_item_attributes.h',
@@ -33,17 +35,15 @@ shared_qt_sources = files(
   'src/qt/qt_network_provider_shared.cpp',
   'src/qt/qt_network_provider_shared.h',
   'src/qt/qt_uuid.h',
-  'src/qt/qt_file_utils.cpp',
-  'src/qt/qt_file_utils.h',
 )
 
 shared_qml_sources = files(
+  'src/qml/QmlAppType.h',
   'src/qml/QmlIconType.h',
-  'src/qml/QmlItemStatus.h',
-  'src/qml/QmlItemType.h',
   'src/qml/QmlInactiveUserListModel.cpp',
   'src/qml/QmlInactiveUserListModel.h',
-  'src/qml/QmlAppType.h',
+  'src/qml/QmlItemStatus.h',
+  'src/qml/QmlItemType.h',
 )
 
 shared_gtk_sources = files(

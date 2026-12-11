@@ -9,6 +9,17 @@ ROOT_DIR = pathlib.Path(__file__).parent.parent.resolve()
 
 def get_shared_definitions():
     """Return the shared sources and include paths."""
+
+    def _sources(base_dir: Path, extensions: tuple[str, ...] = (".cpp", ".h", ".hpp", ".c")) -> list[Path]:
+        """Collect matching source and header files in base_dir in sorted order."""
+        if not base_dir.exists():
+            return []
+        return sorted(
+            path
+            for path in base_dir.iterdir()
+            if path.is_file() and path.suffix in extensions
+        )
+
     return {
         "include_dirs": [
             ROOT_DIR / "src",
@@ -20,37 +31,19 @@ def get_shared_definitions():
             ROOT_DIR / "src" / "gtk",
             ],
         "sources": [
-            ROOT_DIR / "src" / "linux_platform_utils_shared.cpp",
-            ROOT_DIR / "src" / "linux_platform_utils_shared.h",
-            ROOT_DIR / "src" / "linux_secure_storage_provider_shared.cpp",
-            ROOT_DIR / "src" / "linux_secure_storage_provider_shared.h",
+            *_sources(ROOT_DIR / "src"),
             ],
         "qt_sources": [
-            ROOT_DIR / "src" / "qt" / "qt_file_metadata.h",
-            ROOT_DIR / "src" / "qt" / "qt_folder_metadata.h",
-            ROOT_DIR / "src" / "qt" / "qt_item.h",
-            ROOT_DIR / "src" / "qt" / "qt_item_attributes.h",
-            ROOT_DIR / "src" / "qt" / "qt_json.h",
-            ROOT_DIR / "src" / "qt" / "qt_network_provider_shared.cpp",
-            ROOT_DIR / "src" / "qt" / "qt_network_provider_shared.h",
-            ROOT_DIR / "src" / "qt" / "qt_uuid.h",
-            ROOT_DIR / "src" / "qt" / "qt_file_utils.cpp",
-            ROOT_DIR / "src" / "qt" / "qt_file_utils.h",
+            *_sources(ROOT_DIR / "src" / "qt"),
             ],
         "gtk_sources": [
-            ROOT_DIR / "src" / "gtk" / "beast_network_provider_shared.cpp",
-            ROOT_DIR / "src" / "gtk" / "beast_network_provider_shared.h",
+            *_sources(ROOT_DIR / "src" / "gtk"),
             ],
         "qml_include_dirs": [
             ROOT_DIR / "src" / "qml",
             ],
         "qml_sources": [
-            ROOT_DIR / "src" / "qml" / "QmlIconType.h",
-            ROOT_DIR / "src" / "qml" / "QmlItemStatus.h",
-            ROOT_DIR / "src" / "qml" / "QmlItemType.h",
-            ROOT_DIR / "src" / "qml" / "QmlInactiveUserListModel.cpp",
-            ROOT_DIR / "src" / "qml" / "QmlInactiveUserListModel.h",
-            ROOT_DIR / "src" / "qml" / "QmlAppType.h",
+            *_sources(ROOT_DIR / "src" / "qml"),
             ],
     }
 

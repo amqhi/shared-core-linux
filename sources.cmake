@@ -22,6 +22,8 @@ set(SHARED_LINUX_SOURCES
 
 set(SHARED_QT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_file_metadata.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_file_utils.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_file_utils.h
     ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_folder_metadata.h
     ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_item.h
     ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_item_attributes.h
@@ -29,8 +31,6 @@ set(SHARED_QT_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_network_provider_shared.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_network_provider_shared.h
     ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_uuid.h
-    ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_file_utils.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/qt/qt_file_utils.h
 )
 
 set(SHARED_GTK_SOURCES
@@ -43,11 +43,11 @@ set(SHARED_QML_INCLUDE_DIRS
 )
 
 set(SHARED_QML_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlAppType.h
     ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlIconType.h
-    ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlItemStatus.h
-    ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlItemType.h
     ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlInactiveUserListModel.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlInactiveUserListModel.h
-    ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlAppType.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlItemStatus.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/qml/QmlItemType.h
 )
 
