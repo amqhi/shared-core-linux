@@ -1,8 +1,8 @@
 
-#include "QmlInactiveUserListModel.h"
+#include "qml_inactive_user_list_model.h"
 
 #include "core_base.h"
-#include "QmlCore.h"
+#include "qml_core.h"
 
 namespace
 {
