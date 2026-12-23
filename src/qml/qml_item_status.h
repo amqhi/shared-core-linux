@@ -16,7 +16,7 @@ public:
     enum Status {
         AVAILABLE_OFFLINE = item_status::AVAILABLE_OFFLINE,
         ONLINE_ONLY = item_status::ONLINE_ONLY,
-        PENDING_UPLOAD = item_status::PENDING_UPLOAD,
+        LOCAL_ONLY = item_status::LOCAL_ONLY,
         UPLOADING = item_status::UPLOADING,
     };
     Q_ENUM(Status)
